@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -11,6 +12,9 @@ import com.example.data.TranslationMode
 import com.example.data.VideoChapter
 import com.example.data.VideoProject
 import com.example.data.VoiceProfile
+import com.example.data.formatTimecode
+import com.example.util.AudioExtractor
+import com.example.util.DEFAULT_SCAN_WINDOW_SEC
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -39,6 +43,7 @@ data class AiProgressState(
 class LinguaVidViewModel(
     private val repository: LinguaVidRepository,
     private val aiService: AiTranslationService,
+    private val appContext: Context,
     private val currentUserId: String = "local"
 ) : ViewModel() {
 
@@ -161,16 +166,7 @@ class LinguaVidViewModel(
                         )
                     }
             } else {
-                listOf(
-                    SubtitleSegment(
-                        startSec = 0.0,
-                        endSec = 5.0,
-                        speaker = "Speaker 1",
-                        originalText = "Masukkan atau tempel transkrip dialog video di Editor untuk diterjemahkan AI.",
-                        translatedText = "",
-                        emotion = "Neutral"
-                    )
-                )
+                emptyList()
             }
 
             val draftProject = VideoProject(
@@ -179,10 +175,14 @@ class LinguaVidViewModel(
                 sourceLang = sourceLang,
                 targetLang = targetLang,
                 mode = mode.wireName,
-                status = if (rawScript.isNotBlank()) ProjectStatus.PROCESSING.wireName else ProjectStatus.DRAFT.wireName,
-                durationSec = durationSec.coerceIn(10L, 7200L),
+                status = if (rawScript.isNotBlank() || sourceUri.isNotBlank()) {
+                    ProjectStatus.PROCESSING.wireName
+                } else {
+                    ProjectStatus.DRAFT.wireName
+                },
+                durationSec = durationSec.coerceIn(5L, 7200L),
                 trimStartSec = 0L,
-                trimEndSec = durationSec.coerceIn(10L, 7200L),
+                trimEndSec = durationSec.coerceIn(5L, 7200L),
                 cropRatio = if (mode == TranslationMode.SHORTS) "9:16" else "16:9",
                 dubbingEnabled = true,
                 lipSyncEnabled = lipSync,
@@ -206,11 +206,22 @@ class LinguaVidViewModel(
             _selectedProjectId.value = newId
             onCreated(newId)
 
-            if (rawScript.isNotBlank()) {
-                val createdProject = draftProject.copy(id = newId)
-                runAiTranslation(createdProject, rawScript, speakerDiarization)
-            } else {
-                _bannerMessage.value = "Proyek berhasil dibuat. Tempel skrip di Editor untuk terjemahan AI."
+            val createdProject = draftProject.copy(id = newId)
+            when {
+                rawScript.isNotBlank() -> {
+                    runAiTranslation(createdProject, rawScript, speakerDiarization)
+                }
+                sourceUri.isNotBlank() -> {
+                    runAudioAutoTranslate(
+                        project = createdProject,
+                        startSec = 0.0,
+                        append = false,
+                        speakerDiarization = speakerDiarization
+                    )
+                }
+                else -> {
+                    _bannerMessage.value = "Proyek siap. Pilih video lokal untuk deteksi audio otomatis atau masukkan dialog."
+                }
             }
         }
     }
@@ -333,6 +344,101 @@ class LinguaVidViewModel(
                 .onFailure { err ->
                     _errorMessage.value = err.localizedMessage ?: "Gagal menghapus proyek."
                 }
+        }
+    }
+
+    fun runAudioAutoTranslate(
+        project: VideoProject,
+        startSec: Double = 0.0,
+        append: Boolean = false,
+        speakerDiarization: Boolean = true
+    ) {
+        if (project.sourceUri.isBlank()) {
+            _errorMessage.value = "Video belum terhubung ke file perangkat. Pilih video dari Galeri atau File Manager agar AI bisa mendeteksi audionya."
+            return
+        }
+        viewModelScope.launch {
+            val endHint = minOf(
+                project.durationSec.coerceAtLeast(10L).toDouble(),
+                startSec + DEFAULT_SCAN_WINDOW_SEC
+            )
+            startProgress(
+                "Mengekstrak audio (${formatTimecode(startSec)}–${formatTimecode(endHint)})...",
+                estimatedSeconds = 5
+            )
+            val extractedRes = AudioExtractor.extractAudioChunk(
+                context = appContext,
+                uriString = project.sourceUri,
+                startSec = startSec,
+                maxWindowSec = DEFAULT_SCAN_WINDOW_SEC
+            )
+            val extracted = extractedRes.getOrElse { err ->
+                stopProgress()
+                _errorMessage.value = err.localizedMessage ?: "Gagal mengekstrak audio dari video."
+                return@launch
+            }
+
+            startProgress(
+                "AI mendengarkan & mengoreksi dialog (${formatTimecode(extracted.windowStartSec)}–${formatTimecode(extracted.windowEndSec)})...",
+                estimatedSeconds = 12
+            )
+
+            val aiResult = aiService.transcribeAndTranslateAudio(
+                audioBytes = extracted.bytes,
+                mimeType = extracted.mimeType,
+                sourceLangHint = project.sourceLang,
+                targetLang = project.targetLang,
+                mode = TranslationMode.fromWire(project.mode),
+                emotionPreserve = project.emotionPreserve,
+                speakerDiarization = speakerDiarization,
+                offsetSec = extracted.windowStartSec
+            )
+
+            aiResult.onSuccess { out ->
+                val cleanedExisting = if (append) {
+                    project.segments.filterNot {
+                        it.originalText.startsWith("Masukkan atau tempel transkrip")
+                    }.filter { it.endSec <= extracted.windowStartSec + 0.5 || it.startSec >= extracted.windowEndSec - 0.5 }
+                } else {
+                    emptyList()
+                }
+                val merged = (cleanedExisting + out.segments).sortedBy { it.startSec }
+                val actualTotalSec = maxOf(
+                    project.durationSec,
+                    extracted.totalDurationSec.toLong(),
+                    merged.maxOfOrNull { it.endSec }?.toLong() ?: 0L
+                ).coerceAtLeast(10L)
+
+                val detectedLang = out.detectedSourceLang.ifBlank { project.sourceLang }
+                val updated = project.copy(
+                    sourceLang = if (project.sourceLang == "Auto-detect" || !append) detectedLang else project.sourceLang,
+                    segments = merged,
+                    durationSec = actualTotalSec,
+                    trimEndSec = if (project.trimEndSec <= 0L || project.trimEndSec == project.durationSec) {
+                        actualTotalSec
+                    } else {
+                        minOf(project.trimEndSec, actualTotalSec)
+                    },
+                    status = if (merged.isNotEmpty()) ProjectStatus.READY.wireName else ProjectStatus.DRAFT.wireName
+                )
+                repository.updateProject(updated)
+                    .onSuccess {
+                        val rangeLabel = "${formatTimecode(extracted.windowStartSec)}–${formatTimecode(extracted.windowEndSec)}"
+                        val msg = when {
+                            out.segments.isEmpty() -> "Tidak ada dialog ucapan yang terdeteksi pada rentang $rangeLabel."
+                            extracted.hasMoreAudio -> "Terdeteksi ${out.segments.size} dialog ($rangeLabel) • Bahasa: $detectedLang. Ketuk 'Lanjut Deteksi' untuk bagian berikutnya."
+                            else -> "Selesai! ${out.segments.size} dialog terdeteksi & diterjemahkan ($detectedLang → ${project.targetLang})."
+                        }
+                        stopProgress(msg)
+                    }
+                    .onFailure { err ->
+                        stopProgress()
+                        _errorMessage.value = err.localizedMessage ?: "Gagal menyimpan hasil deteksi audio."
+                    }
+            }.onFailure { err ->
+                stopProgress()
+                _errorMessage.value = err.localizedMessage ?: "Gagal mendeteksi audio dengan Gemini AI."
+            }
         }
     }
 

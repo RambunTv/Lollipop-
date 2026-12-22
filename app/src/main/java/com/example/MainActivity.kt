@@ -116,7 +116,8 @@ private fun CapCusStudioApp(
                 val database = CapCusDatabase.getInstance(app)
                 LinguaVidViewModel(
                     repository = LinguaVidRepository(database),
-                    aiService = AiTranslationService()
+                    aiService = AiTranslationService(),
+                    appContext = app.applicationContext
                 )
             }
         }
@@ -256,6 +257,9 @@ private fun CapCusStudioApp(
                             onBack = { currentTab = CapCusTab.HOME },
                             onOpenExport = { currentTab = CapCusTab.EXPORT },
                             onSaveProject = { p, msg -> viewModel.saveProject(p, msg) },
+                            onRunAutoDetectAudio = { p, startSec, append ->
+                                viewModel.runAudioAutoTranslate(p, startSec, append)
+                            },
                             onRunTranslate = { p, raw -> viewModel.runAiTranslation(p, raw) },
                             onRunImproveScript = { p -> viewModel.runAiScriptImprover(p) },
                             onRunAutoChapters = { p -> viewModel.runAutoChapters(p) }

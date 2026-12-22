@@ -127,6 +127,7 @@ fun EditorScreen(
     onBack: () -> Unit,
     onOpenExport: () -> Unit,
     onSaveProject: (VideoProject, String?) -> Unit,
+    onRunAutoDetectAudio: (VideoProject, Double, Boolean) -> Unit,
     onRunTranslate: (VideoProject, String) -> Unit,
     onRunImproveScript: (VideoProject) -> Unit,
     onRunAutoChapters: (VideoProject) -> Unit,
@@ -192,6 +193,9 @@ fun EditorScreen(
     var showSourcePicker by remember { mutableStateOf(false) }
     var showTargetPicker by remember { mutableStateOf(false) }
     var lastSpokenIdx by remember { mutableIntStateOf(-1) }
+    var seekRequestMs by remember(project.id) { mutableStateOf<Int?>(null) }
+    var showCc by remember(project.id) { mutableStateOf(true) }
+    var lastAutoScanSec by remember(project.id) { mutableDoubleStateOf(-999.0) }
 
     val duration = draft.durationSec.coerceAtLeast(10L).toDouble()
     val activeSegmentIdx = remember(playheadSec, draft.segments) {
@@ -218,6 +222,22 @@ fun EditorScreen(
             "4:3" -> 4f / 3f
             "21:9" -> 21f / 9f
             else -> 16f / 9f
+        }
+    }
+
+    // YouTube-style auto CC: when playing a Gallery video with CC ON and no subtitle near playhead,
+    // automatically extract & translate audio directly from playheadSec!
+    LaunchedEffect(isPlaying, showCc, aiProgress.active, draft.sourceUri, playheadSec.toInt() / 10) {
+        if (!isPlaying || !showCc || aiProgress.active || draft.sourceUri.isBlank()) return@LaunchedEffect
+        val validSegments = draft.segments.filterNot {
+            it.originalText.startsWith("Masukkan atau tempel transkrip")
+        }
+        val coveredNow = validSegments.any {
+            playheadSec >= (it.startSec - 1.0) && playheadSec <= (it.endSec + 10.0)
+        }
+        if (!coveredNow && kotlin.math.abs(playheadSec - lastAutoScanSec) >= 20.0) {
+            lastAutoScanSec = playheadSec
+            onRunAutoDetectAudio(draft, playheadSec, validSegments.isNotEmpty())
         }
     }
 
@@ -305,7 +325,7 @@ fun EditorScreen(
                 )
             }
             IconButton(
-                onClick = { onSaveProject(draft, "Proyek disimpan ke Cloud.") },
+                onClick = { onSaveProject(draft, "Proyek disimpan di perangkat.") },
                 modifier = Modifier.testTag("editor_save_button")
             ) {
                 Icon(Icons.Filled.Save, contentDescription = "Simpan")
@@ -397,12 +417,19 @@ fun EditorScreen(
                                         setOnPreparedListener { mp ->
                                             mp.isLooping = true
                                             mp.setVolume(draft.originalVolume.toFloat(), draft.originalVolume.toFloat())
+                                            // Show first frame immediately instead of a black screen
+                                            try { seekTo(1) } catch (_: Exception) {}
                                         }
                                     } catch (_: Exception) {
                                     }
                                 }
                             },
                             update = { view ->
+                                val req = seekRequestMs
+                                if (req != null) {
+                                    try { view.seekTo(req) } catch (_: Exception) {}
+                                    seekRequestMs = null
+                                }
                                 if (isPlaying && !view.isPlaying) {
                                     try { view.start() } catch (_: Exception) {}
                                 } else if (!isPlaying && view.isPlaying) {
@@ -467,8 +494,10 @@ fun EditorScreen(
                         }
                     }
 
-                    // Live Subtitle Overlay
-                    if (activeSegment != null) {
+                    // Live YouTube-style CC Subtitle Overlay
+                    if (showCc && activeSegment != null &&
+                        !activeSegment.originalText.startsWith("Masukkan atau tempel transkrip")
+                    ) {
                         val alignment = when (SubtitlePosition.fromWire(draft.subtitlePosition)) {
                             SubtitlePosition.TOP -> Alignment.TopCenter
                             SubtitlePosition.CENTER -> Alignment.Center
@@ -533,15 +562,20 @@ fun EditorScreen(
                     }
                 }
                 Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = Color.Black.copy(alpha = 0.6f),
-                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (showCc) CyanTosca else Color.Black.copy(alpha = 0.7f),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .clickable { showCc = !showCc }
+                        .testTag("editor_cc_toggle_button")
                 ) {
                     Text(
-                        text = "Cap Cus",
+                        text = if (showCc) "CC ON" else "CC OFF",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.85f),
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        fontWeight = FontWeight.Bold,
+                        color = if (showCc) NavyDeep else Color.White.copy(alpha = 0.85f),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
             }
@@ -586,15 +620,15 @@ fun EditorScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedButton(
                         onClick = { showSourcePicker = true },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                     ) {
-                        Text(draft.sourceLang.take(9), style = MaterialTheme.typography.labelSmall)
+                        Text(shortLangBadge(draft.sourceLang), style = MaterialTheme.typography.labelSmall, maxLines = 1)
                     }
                     OutlinedButton(
                         onClick = { showTargetPicker = true },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                     ) {
-                        Text(draft.targetLang.take(9), style = MaterialTheme.typography.labelSmall)
+                        Text(shortLangBadge(draft.targetLang), style = MaterialTheme.typography.labelSmall, maxLines = 1)
                     }
                 }
             }
@@ -608,6 +642,7 @@ fun EditorScreen(
                 playheadSec = playheadSec,
                 onSeek = { newSec ->
                     playheadSec = newSec
+                    seekRequestMs = (newSec * 1000.0).toInt().coerceAtLeast(1)
                     lastSpokenIdx = -1
                 }
             )
@@ -638,16 +673,23 @@ fun EditorScreen(
             0 -> ScriptAndSubtitleTab(
                 project = draft,
                 activeIdx = activeSegmentIdx,
+                aiActive = aiProgress.active,
                 onUpdateProject = { applyEdit(it) },
                 onSelectSegmentTime = { sec ->
                     playheadSec = sec
+                    seekRequestMs = (sec * 1000.0).toInt().coerceAtLeast(1)
                     val seg = draft.segments.firstOrNull { it.startSec == sec }
                     if (seg != null) {
                         ttsPlayer.speak(seg.translatedText.ifBlank { seg.originalText }, draft.targetLang)
                     }
                 },
-                onOpenAiTranslate = {
-                    rawScriptInput = draft.segments.joinToString("\n") { it.originalText }
+                onRunAutoDetectAudio = { startSec, append ->
+                    onRunAutoDetectAudio(draft, startSec, append)
+                },
+                onOpenManualTranslate = {
+                    rawScriptInput = draft.segments
+                        .filterNot { it.originalText.startsWith("Masukkan atau tempel transkrip") }
+                        .joinToString("\n") { it.originalText }
                     showTranslateDialog = true
                 },
                 onRunImprove = { onRunImproveScript(draft) },
@@ -911,16 +953,55 @@ private fun MultiTrackTimeline(
     }
 }
 
+private fun shortLangBadge(lang: String): String = when {
+    lang.startsWith("Auto") -> "Auto"
+    lang.contains("Indonesia") -> "ID"
+    lang.contains("English") -> "EN"
+    lang.contains("Japanese") || lang.contains("日本語") -> "JA"
+    lang.contains("Korean") || lang.contains("한국어") -> "KO"
+    lang.contains("Mandarin") || lang.contains("中文") -> "ZH"
+    lang.contains("Cantonese") -> "YUE"
+    lang.contains("Arabic") || lang.contains("العربية") -> "AR"
+    lang.contains("Jawa") -> "JV"
+    lang.contains("Sunda") -> "SU"
+    lang.contains("Melayu") -> "MS"
+    lang.contains("Español") -> "ES"
+    lang.contains("Français") -> "FR"
+    lang.contains("Deutsch") -> "DE"
+    lang.contains("Português") -> "PT"
+    lang.contains("Hindi") -> "HI"
+    lang.contains("Thai") -> "TH"
+    lang.contains("Tiếng Việt") -> "VI"
+    lang.contains("Tagalog") -> "TL"
+    lang.contains("Русский") -> "RU"
+    lang.contains("Italiano") -> "IT"
+    else -> lang.take(6).trim()
+}
+
 @Composable
 private fun ScriptAndSubtitleTab(
     project: VideoProject,
     activeIdx: Int,
+    aiActive: Boolean,
     onUpdateProject: (VideoProject) -> Unit,
     onSelectSegmentTime: (Double) -> Unit,
-    onOpenAiTranslate: () -> Unit,
+    onRunAutoDetectAudio: (Double, Boolean) -> Unit,
+    onOpenManualTranslate: () -> Unit,
     onRunImprove: () -> Unit,
     onSave: () -> Unit
 ) {
+    val visibleSegments = remember(project.segments) {
+        project.segments.filterNot {
+            it.originalText.startsWith("Masukkan atau tempel transkrip")
+        }
+    }
+    val hasLocalVideo = project.sourceUri.isNotBlank()
+    val lastEndSec = remember(visibleSegments) {
+        visibleSegments.maxOfOrNull { it.endSec } ?: 0.0
+    }
+    val hasMoreVideoAudio = hasLocalVideo && visibleSegments.isNotEmpty() &&
+        lastEndSec + 2.0 < project.durationSec.toDouble()
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -932,28 +1013,91 @@ private fun ScriptAndSubtitleTab(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Button(
-                    onClick = onOpenAiTranslate,
+                    onClick = {
+                        if (hasLocalVideo) onRunAutoDetectAudio(0.0, false)
+                        else onOpenManualTranslate()
+                    },
+                    enabled = !aiActive,
                     shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.weight(1f).testTag("editor_ai_translate_button")
+                    modifier = Modifier.weight(1.15f).testTag("editor_ai_translate_button")
                 ) {
-                    Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Filled.GraphicEq, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Terjemah AI", maxLines = 1)
+                    Text(if (hasLocalVideo) "Deteksi Audio AI" else "Terjemah AI", maxLines = 1)
                 }
                 OutlinedButton(
                     onClick = onRunImprove,
+                    enabled = !aiActive && visibleSegments.isNotEmpty(),
                     shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.weight(1f).testTag("editor_ai_improver_button")
+                    modifier = Modifier.weight(0.85f).testTag("editor_ai_improver_button")
                 ) {
                     Icon(Icons.Outlined.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("AI Improver", maxLines = 1)
+                    Text("Koreksi AI", maxLines = 1)
                 }
             }
         }
 
-        itemsIndexed(project.segments) { idx, seg ->
-            val isActive = idx == activeIdx
+        if (visibleSegments.isEmpty()) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(32.dp)
+                        )
+                        Text(
+                            text = if (hasLocalVideo) {
+                                "Siap Deteksi Suara Video Otomatis"
+                            } else {
+                                "Belum Ada Audio / Dialog"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = if (hasLocalVideo) {
+                                "AI akan mendengarkan suara di dalam video, menyalin & mengoreksi ejaan otomatis, lalu menerjemahkan ke ${project.targetLang}."
+                            } else {
+                                "Impor video dari perangkat agar AI bisa mendeteksi suaranya langsung, atau gunakan input skrip manual."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                        if (hasLocalVideo) {
+                            Button(
+                                onClick = { onRunAutoDetectAudio(0.0, false) },
+                                enabled = !aiActive,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Filled.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(if (aiActive) "Sedang Menganalisis Audio..." else "Deteksi & Terjemahkan Sekarang")
+                            }
+                        }
+                        TextButton(onClick = onOpenManualTranslate) {
+                            Text("Input / tempel skrip manual")
+                        }
+                    }
+                }
+            }
+        }
+
+        itemsIndexed(visibleSegments) { idx, seg ->
+            val realIdx = project.segments.indexOf(seg).coerceAtLeast(idx)
+            val isActive = realIdx == activeIdx
             Card(
                 shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(
@@ -994,10 +1138,10 @@ private fun ScriptAndSubtitleTab(
                                 color = MaterialTheme.colorScheme.tertiary
                             )
                         }
-                        if (project.segments.size > 1) {
+                        if (visibleSegments.size > 1) {
                             IconButton(
                                 onClick = {
-                                    val updated = project.segments.toMutableList().apply { removeAt(idx) }
+                                    val updated = project.segments.toMutableList().apply { remove(seg) }
                                     onUpdateProject(project.copy(segments = updated))
                                 }
                             ) {
@@ -1008,7 +1152,10 @@ private fun ScriptAndSubtitleTab(
                     OutlinedTextField(
                         value = seg.originalText,
                         onValueChange = { text ->
-                            val updated = project.segments.toMutableList().apply { this[idx] = seg.copy(originalText = text) }
+                            val updated = project.segments.toMutableList().apply {
+                                val target = indexOf(seg)
+                                if (target >= 0) this[target] = seg.copy(originalText = text)
+                            }
                             onUpdateProject(project.copy(segments = updated))
                         },
                         label = { Text("Teks Asli") },
@@ -1018,13 +1165,32 @@ private fun ScriptAndSubtitleTab(
                     OutlinedTextField(
                         value = seg.translatedText,
                         onValueChange = { text ->
-                            val updated = project.segments.toMutableList().apply { this[idx] = seg.copy(translatedText = text) }
+                            val updated = project.segments.toMutableList().apply {
+                                val target = indexOf(seg)
+                                if (target >= 0) this[target] = seg.copy(translatedText = text)
+                            }
                             onUpdateProject(project.copy(segments = updated))
                         },
                         label = { Text("Terjemahan (${project.targetLang})") },
                         textStyle = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.fillMaxWidth()
                     )
+                }
+            }
+        }
+
+        if (hasMoreVideoAudio) {
+            item {
+                val nextEnd = minOf(project.durationSec.toDouble(), lastEndSec + 120.0)
+                OutlinedButton(
+                    onClick = { onRunAutoDetectAudio(lastEndSec, true) },
+                    enabled = !aiActive,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Filled.GraphicEq, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Lanjut Deteksi Audio (${formatTimecode(lastEndSec)}–${formatTimecode(nextEnd)})")
                 }
             }
         }

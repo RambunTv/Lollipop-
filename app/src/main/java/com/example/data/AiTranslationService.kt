@@ -4,11 +4,13 @@ import android.util.Log
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.Content
 import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.ThinkingLevel
+import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
@@ -158,6 +160,80 @@ class AiTranslationService {
             if (!delta.isNullOrEmpty()) buffer.append(delta)
         }
         return buffer.toString()
+    }
+
+    private suspend fun collectStream(model: GenerativeModel, prompt: Content): String {
+        val buffer = StringBuilder()
+        model.generateContentStream(prompt).collect { chunk ->
+            val delta = chunk.text
+            if (!delta.isNullOrEmpty()) buffer.append(delta)
+        }
+        return buffer.toString()
+    }
+
+    suspend fun transcribeAndTranslateAudio(
+        audioBytes: ByteArray,
+        mimeType: String,
+        sourceLangHint: String,
+        targetLang: String,
+        mode: TranslationMode,
+        emotionPreserve: Boolean,
+        speakerDiarization: Boolean,
+        offsetSec: Double = 0.0
+    ): Result<AiTranslationOutput> = try {
+        val instruction = """
+            You are Cap Cus AI Video Speech-to-Text, Proofreader & Translator engine.
+            Listen carefully to EVERY spoken word in the attached audio track.
+            1. Detect the ACTUAL spoken language accurately (ignore the hint "$sourceLangHint" if the audio is clearly another language such as Japanese, English, Korean, Mandarin, Indonesian, Javanese, Sundanese, Arabic, etc.).
+            2. Transcribe accurately in the original spoken language AND automatically correct transcription errors, punctuation, proper nouns, slang, and sentence flow.
+            3. Translate every spoken line naturally and accurately into "$targetLang", matching speaking cadence closely for voice dubbing and lip-sync.
+            4. Split into concise timed subtitle segments with startSec and endSec relative to this audio clip starting at 0.0 seconds.
+            5. Speaker diarization: ${if (speakerDiarization) "detect distinct voices as Speaker 1, Speaker 2, etc." else "label as Speaker 1"}.
+            6. Emotion preservation: ${if (emotionPreserve) "tag each segment's vocal emotion concisely (e.g., Warm, Excited, Calm, Serious, Neutral)" else "Neutral"}.
+            7. Mode context: ${mode.label} (${mode.subtitle}).
+            Do NOT fabricate dialogue. Skip pure silence or background music with no speech. If no clear speech is present, return an empty segments array.
+        """.trimIndent()
+
+        val multimodalPrompt = content(role = "user") {
+            inlineData(audioBytes, mimeType)
+            text(instruction)
+        }
+
+        val jsonText = runWithFallback(primaryTranslationModel, fallbackTranslationModel) { model ->
+            collectStream(model, multimodalPrompt)
+        }
+        if (jsonText.isBlank()) {
+            return Result.failure(IllegalStateException("AI mengembalikan respons kosong dari audio."))
+        }
+        val obj = JSONObject(jsonText)
+        val detected = obj.optString("detectedSourceLang", sourceLangHint).ifBlank { sourceLangHint }
+        val arr = obj.getJSONArray("segments")
+        val segments = (0 until arr.length()).mapNotNull { idx ->
+            val s = arr.getJSONObject(idx)
+            val original = s.optString("originalText", "").trim()
+            val translated = s.optString("translatedText", "").trim()
+            if (original.isEmpty() && translated.isEmpty()) return@mapNotNull null
+            val start = (offsetSec + s.optDouble("startSec", idx * 4.0)).coerceAtLeast(offsetSec)
+            val end = (offsetSec + s.optDouble("endSec", (s.optDouble("startSec", idx * 4.0) + 4.0)))
+                .coerceAtLeast(start + 0.8)
+            SubtitleSegment(
+                startSec = start,
+                endSec = end,
+                speaker = s.optString("speaker", "Speaker 1").ifBlank { "Speaker 1" },
+                originalText = original,
+                translatedText = translated,
+                emotion = s.optString("emotion", "Neutral").ifBlank { "Neutral" }
+            )
+        }
+        Result.success(AiTranslationOutput(detected, segments))
+    } catch (e: TimeoutCancellationException) {
+        Log.e(AI_TAG, "Audio transcription & translation timed out", e)
+        Result.failure(IllegalStateException("Deteksi audio melewati batas waktu. Coba rentang klip lebih pendek."))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.e(AI_TAG, "Multimodal audio transcription failed", e)
+        Result.failure(e)
     }
 
     suspend fun translateScript(

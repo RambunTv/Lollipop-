@@ -88,7 +88,7 @@ fun NewProjectSheet(
     var pickedLabel by remember { mutableStateOf<String?>(null) }
     var durationSec by remember { mutableLongStateOf(45L) }
     var sourceLang by remember { mutableStateOf("Auto-detect") }
-    var targetLang by remember { mutableStateOf("English (US)") }
+    var targetLang by remember { mutableStateOf("Bahasa Indonesia") }
     var mode by remember { mutableStateOf(initialMode ?: TranslationMode.STANDARD) }
     var rawScript by remember { mutableStateOf("") }
     var voiceClone by remember { mutableStateOf(true) }
@@ -233,12 +233,19 @@ fun NewProjectSheet(
                     color = MaterialTheme.colorScheme.primaryContainer,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = "Video dipilih: $pickedLabel (${formatTimecode(durationSec.toDouble())})",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(10.dp)
-                    )
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Text(
+                            text = "Video dipilih: $pickedLabel (${formatTimecode(durationSec.toDouble())})",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        Text(
+                            text = "AI akan otomatis mendeteksi & menerjemahkan audio video saat proyek dibuka.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
             }
 
@@ -318,14 +325,14 @@ fun NewProjectSheet(
                 }
             }
 
-            // Optional Script Input for instant Firebase AI translation
+            // Optional manual script fallback only if user wants to type/paste manually
             OutlinedTextField(
                 value = rawScript,
                 onValueChange = { rawScript = it },
-                label = { Text("Transkrip / Dialog (Opsional — Terjemah AI Instan)") },
-                placeholder = { Text("Tempel naskah video di sini. Gemini AI otomatis membagi segmen, deteksi speaker & emosi.") },
-                minLines = 3,
-                maxLines = 5,
+                label = { Text("Skrip Manual (Opsional — dilewati jika pilih video)") },
+                placeholder = { Text("Biarkan kosong untuk deteksi audio otomatis dari video.") },
+                minLines = 2,
+                maxLines = 4,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -379,7 +386,11 @@ fun NewProjectSheet(
                 Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = if (rawScript.isNotBlank()) "Buat & Terjemahkan dengan AI" else "Buat Proyek & Buka Editor",
+                    text = when {
+                        rawScript.isNotBlank() -> "Buat & Terjemahkan Skrip AI"
+                        sourceUri.isNotBlank() -> "Buat & Deteksi Audio Otomatis"
+                        else -> "Buat Proyek & Buka Editor"
+                    },
                     fontWeight = FontWeight.Bold
                 )
             }
