@@ -1,0 +1,187 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidProject(data, userId) {
+      return data.userId == userId &&
+             isBoundedString(data.title, 1, 120) &&
+             isBoundedString(data.sourceLang, 1, 40) &&
+             isBoundedString(data.targetLang, 1, 40) &&
+             data.mode in ['STANDARD', 'REALTIME', 'BATCH', 'PODCAST', 'MOVIE', 'SHORTS'] &&
+             data.status in ['DRAFT', 'PROCESSING', 'READY', 'EXPORTED'] &&
+             data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 7200 &&
+             data.dubbingEnabled is bool &&
+             data.lipSyncEnabled is bool &&
+             data.voiceCloneEnabled is bool &&
+             data.emotionPreserve is bool &&
+             data.noiseRemoval is bool &&
+             data.dualSubtitle is bool &&
+             data.burnInSubtitle is bool &&
+             (data.originalVolume is number) && data.originalVolume >= 0 && data.originalVolume <= 1 &&
+             (data.dubbingVolume is number) && data.dubbingVolume >= 0 && data.dubbingVolume <= 1 &&
+             (data.bgMusicVolume is number) && data.bgMusicVolume >= 0 && data.bgMusicVolume <= 1 &&
+             data.trimStartSec is int && data.trimStartSec >= 0 && data.trimStartSec <= 7200 &&
+             data.trimEndSec is int && data.trimEndSec >= 0 && data.trimEndSec <= 7200 &&
+             data.cropRatio in ['16:9', '9:16', '1:1', '4:5', '4:3', '21:9'] &&
+             data.subtitlePosition in ['BOTTOM', 'CENTER', 'TOP'] &&
+             isBoundedString(data.subtitleColorHex, 4, 12) &&
+             data.subtitleFontSize is int && data.subtitleFontSize >= 12 && data.subtitleFontSize <= 40 &&
+             (data.subtitleBgOpacity is number) && data.subtitleBgOpacity >= 0 && data.subtitleBgOpacity <= 1 &&
+             data.exportQuality in ['720p', '1080p', '4K'] &&
+             data.exportType in ['VIDEO_DUBBING', 'VIDEO_SUBTITLE', 'SUBTITLE_ONLY', 'AUDIO_ONLY'] &&
+             isBoundedString(data.thumbnailKey, 1, 40) &&
+             data.segments is list && data.segments.size() <= 60 &&
+             (data.segments.size() == 0 || data.segments[0] is map) &&
+             data.chapters is list && data.chapters.size() <= 30 &&
+             (data.chapters.size() == 0 || data.chapters[0] is map) &&
+             (!('bgMusicName' in data) || isBoundedString(data.bgMusicName, 0, 60)) &&
+             (!('sourceUri' in data) || isBoundedString(data.sourceUri, 0, 1000)) &&
+             (!('sourceUrl' in data) || isBoundedString(data.sourceUrl, 0, 1000)) &&
+             (!('sharedNote' in data) || isBoundedString(data.sharedNote, 0, 500)) &&
+             (!('clips' in data) || (data.clips is list && data.clips.size() <= 30 && (data.clips.size() == 0 || data.clips[0] is map))) &&
+             (!('playbackSpeed' in data) || ((data.playbackSpeed is number) && data.playbackSpeed >= 0.25 && data.playbackSpeed <= 4.0)) &&
+             (!('rotationDeg' in data) || (data.rotationDeg is int && data.rotationDeg in [0, 90, 180, 270])) &&
+             (!('flipHorizontal' in data) || data.flipHorizontal is bool) &&
+             (!('cropZoom' in data) || ((data.cropZoom is number) && data.cropZoom >= 1.0 && data.cropZoom <= 2.5)) &&
+             (!('cropOffsetX' in data) || ((data.cropOffsetX is number) && data.cropOffsetX >= -1.0 && data.cropOffsetX <= 1.0)) &&
+             (!('cropOffsetY' in data) || ((data.cropOffsetY is number) && data.cropOffsetY >= -1.0 && data.cropOffsetY <= 1.0)) &&
+             (!('filterPreset' in data) || data.filterPreset in ['ORIGINAL', 'CINEMA', 'TEAL_ORANGE', 'WARM', 'COOL', 'VIVID', 'MOODY', 'BW']) &&
+             (!('brightness' in data) || ((data.brightness is number) && data.brightness >= -0.5 && data.brightness <= 0.5)) &&
+             (!('contrast' in data) || ((data.contrast is number) && data.contrast >= 0.5 && data.contrast <= 1.8)) &&
+             (!('saturation' in data) || ((data.saturation is number) && data.saturation >= 0.0 && data.saturation <= 2.0)) &&
+             (!('transitionPreset' in data) || data.transitionPreset in ['NONE', 'FADE', 'DISSOLVE', 'SLIDE', 'ZOOM']) &&
+             (!('overlayText' in data) || isBoundedString(data.overlayText, 0, 120));
+    }
+
+    function isValidVoice(data, userId) {
+      return data.userId == userId &&
+             isBoundedString(data.name, 1, 60) &&
+             isBoundedString(data.language, 1, 40) &&
+             isBoundedString(data.tone, 1, 40) &&
+             data.gender in ['MALE', 'FEMALE', 'NEUTRAL'] &&
+             data.cloneEnabled is bool &&
+             (data.pitch is number) && data.pitch >= 0.5 && data.pitch <= 2.0 &&
+             (data.speed is number) && data.speed >= 0.5 && data.speed <= 2.0 &&
+             (!('sampleText' in data) || isBoundedString(data.sampleText, 0, 300));
+    }
+
+    match /users/{userId}/projects/{projectId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(projectId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(projectId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'title', 'sourceLang', 'targetLang', 'mode', 'status',
+                         'durationSec', 'dubbingEnabled', 'lipSyncEnabled', 'voiceCloneEnabled',
+                         'emotionPreserve', 'noiseRemoval', 'dualSubtitle', 'burnInSubtitle',
+                         'originalVolume', 'dubbingVolume', 'bgMusicVolume', 'trimStartSec',
+                         'trimEndSec', 'cropRatio', 'subtitlePosition', 'subtitleColorHex',
+                         'subtitleFontSize', 'subtitleBgOpacity', 'exportQuality', 'exportType',
+                         'thumbnailKey', 'segments', 'chapters', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'title', 'sourceLang', 'targetLang', 'mode', 'status',
+                         'durationSec', 'dubbingEnabled', 'lipSyncEnabled', 'voiceCloneEnabled',
+                         'emotionPreserve', 'noiseRemoval', 'dualSubtitle', 'burnInSubtitle',
+                         'originalVolume', 'dubbingVolume', 'bgMusicVolume', 'bgMusicName',
+                         'trimStartSec', 'trimEndSec', 'cropRatio', 'subtitlePosition',
+                         'subtitleColorHex', 'subtitleFontSize', 'subtitleBgOpacity',
+                         'exportQuality', 'exportType', 'sourceUri', 'sourceUrl',
+                         'thumbnailKey', 'sharedNote', 'segments', 'chapters',
+                         'clips', 'playbackSpeed', 'rotationDeg', 'flipHorizontal',
+                         'cropZoom', 'cropOffsetX', 'cropOffsetY', 'filterPreset',
+                         'brightness', 'contrast', 'saturation', 'transitionPreset', 'overlayText',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidProject(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(projectId) &&
+                       isValidProject(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'title', 'sourceLang', 'targetLang', 'mode', 'status',
+                         'durationSec', 'dubbingEnabled', 'lipSyncEnabled', 'voiceCloneEnabled',
+                         'emotionPreserve', 'noiseRemoval', 'dualSubtitle', 'burnInSubtitle',
+                         'originalVolume', 'dubbingVolume', 'bgMusicVolume', 'bgMusicName',
+                         'trimStartSec', 'trimEndSec', 'cropRatio', 'subtitlePosition',
+                         'subtitleColorHex', 'subtitleFontSize', 'subtitleBgOpacity',
+                         'exportQuality', 'exportType', 'sourceUri', 'sourceUrl',
+                         'thumbnailKey', 'sharedNote', 'segments', 'chapters',
+                         'clips', 'playbackSpeed', 'rotationDeg', 'flipHorizontal',
+                         'cropZoom', 'cropOffsetX', 'cropOffsetY', 'filterPreset',
+                         'brightness', 'contrast', 'saturation', 'transitionPreset', 'overlayText',
+                         'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(projectId);
+    }
+
+    match /users/{userId}/voices/{voiceId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(voiceId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(voiceId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'name', 'language', 'tone', 'gender',
+                         'cloneEnabled', 'pitch', 'speed', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'name', 'language', 'tone', 'gender',
+                         'cloneEnabled', 'pitch', 'speed', 'sampleText',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidVoice(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(voiceId) &&
+                       isValidVoice(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'language', 'tone', 'gender',
+                         'cloneEnabled', 'pitch', 'speed', 'sampleText', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(voiceId);
+    }
+  }
+}

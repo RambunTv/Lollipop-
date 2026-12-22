@@ -1,0 +1,112 @@
+{
+  "entities": {
+    "VideoProject": {
+      "title": "VideoProject",
+      "description": "User-owned AI video translation project with subtitle segments, dubbing config, and chapter metadata.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the project owner." },
+        "title": { "type": "string", "description": "Display title of the video translation project." },
+        "sourceLang": { "type": "string", "description": "Source language label or Auto-detect." },
+        "targetLang": { "type": "string", "description": "Target translation language label." },
+        "mode": {
+          "type": "string",
+          "enum": ["STANDARD", "REALTIME", "BATCH", "PODCAST", "MOVIE", "SHORTS"],
+          "description": "Translation studio preset mode."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["DRAFT", "PROCESSING", "READY", "EXPORTED"],
+          "description": "Current workflow state of the project."
+        },
+        "durationSec": { "type": "integer", "description": "Video duration in seconds (0..7200)." },
+        "dubbingEnabled": { "type": "boolean", "description": "Whether AI dubbing track is enabled." },
+        "lipSyncEnabled": { "type": "boolean", "description": "Whether AI lip-sync option is enabled for export." },
+        "voiceCloneEnabled": { "type": "boolean", "description": "Whether original speaker voice cloning is requested." },
+        "emotionPreserve": { "type": "boolean", "description": "Whether emotion and tone preservation is enabled." },
+        "noiseRemoval": { "type": "boolean", "description": "Whether background noise removal is enabled." },
+        "dualSubtitle": { "type": "boolean", "description": "Whether dual original+translated subtitles are shown." },
+        "burnInSubtitle": { "type": "boolean", "description": "Whether subtitles are burned into the exported video." },
+        "originalVolume": { "type": "number", "description": "Original audio volume mix (0.0..1.0)." },
+        "dubbingVolume": { "type": "number", "description": "Dubbed audio volume mix (0.0..1.0)." },
+        "bgMusicVolume": { "type": "number", "description": "Background music volume mix (0.0..1.0)." },
+        "bgMusicName": { "type": "string", "description": "Optional selected background music preset label." },
+        "trimStartSec": { "type": "integer", "description": "Trim start offset in seconds." },
+        "trimEndSec": { "type": "integer", "description": "Trim end offset in seconds." },
+        "cropRatio": { "type": "string", "enum": ["16:9", "9:16", "1:1", "4:5", "4:3", "21:9"], "description": "Output aspect ratio." },
+        "subtitlePosition": { "type": "string", "enum": ["BOTTOM", "CENTER", "TOP"], "description": "Subtitle anchor position." },
+        "subtitleColorHex": { "type": "string", "description": "Hex text color for subtitle styling." },
+        "subtitleFontSize": { "type": "integer", "description": "Subtitle font size in sp (12..40)." },
+        "subtitleBgOpacity": { "type": "number", "description": "Subtitle backdrop opacity (0.0..1.0)." },
+        "exportQuality": { "type": "string", "enum": ["720p", "1080p", "4K"], "description": "Target export resolution." },
+        "exportType": {
+          "type": "string",
+          "enum": ["VIDEO_DUBBING", "VIDEO_SUBTITLE", "SUBTITLE_ONLY", "AUDIO_ONLY"],
+          "description": "Selected export deliverable."
+        },
+        "sourceUri": { "type": "string", "description": "Optional device-local content URI from Photo Picker/SAF." },
+        "sourceUrl": { "type": "string", "description": "Optional external video link (YouTube/TikTok/Reels/Drive)." },
+        "thumbnailKey": { "type": "string", "description": "Bundled preview artwork key." },
+        "sharedNote": { "type": "string", "description": "Optional team collaboration note." },
+        "segments": { "type": "array", "description": "Timed dialogue subtitle segments (max 60)." },
+        "chapters": { "type": "array", "description": "Auto-generated video chapter entries (max 30)." },
+        "clips": { "type": "array", "description": "Split video clip segments (max 30)." },
+        "playbackSpeed": { "type": "number", "description": "Playback speed multiplier (0.25..4.0)." },
+        "rotationDeg": { "type": "integer", "description": "Video rotation degrees (0, 90, 180, 270)." },
+        "flipHorizontal": { "type": "boolean", "description": "Whether video is mirrored horizontally." },
+        "cropZoom": { "type": "number", "description": "Crop zoom multiplier (1.0..2.5)." },
+        "cropOffsetX": { "type": "number", "description": "Crop horizontal pan (-1.0..1.0)." },
+        "cropOffsetY": { "type": "number", "description": "Crop vertical pan (-1.0..1.0)." },
+        "filterPreset": { "type": "string", "enum": ["ORIGINAL", "CINEMA", "TEAL_ORANGE", "WARM", "COOL", "VIVID", "MOODY", "BW"] },
+        "brightness": { "type": "number", "description": "Color brightness offset (-0.5..0.5)." },
+        "contrast": { "type": "number", "description": "Color contrast multiplier (0.5..1.8)." },
+        "saturation": { "type": "number", "description": "Color saturation multiplier (0.0..2.0)." },
+        "transitionPreset": { "type": "string", "enum": ["NONE", "FADE", "DISSOLVE", "SLIDE", "ZOOM"] },
+        "overlayText": { "type": "string", "description": "Custom text overlay on video frame." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "userId", "title", "sourceLang", "targetLang", "mode", "status",
+        "durationSec", "dubbingEnabled", "lipSyncEnabled", "voiceCloneEnabled",
+        "emotionPreserve", "noiseRemoval", "dualSubtitle", "burnInSubtitle",
+        "originalVolume", "dubbingVolume", "bgMusicVolume", "trimStartSec",
+        "trimEndSec", "cropRatio", "subtitlePosition", "subtitleColorHex",
+        "subtitleFontSize", "subtitleBgOpacity", "exportQuality", "exportType",
+        "thumbnailKey", "segments", "chapters", "createdAt", "updatedAt"
+      ]
+    },
+    "VoiceProfile": {
+      "title": "VoiceProfile",
+      "description": "Custom speaker voice profile saved in the user's cloud voice library.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "name": { "type": "string", "description": "Display name of the voice profile." },
+        "language": { "type": "string", "description": "Primary voice language." },
+        "tone": { "type": "string", "description": "Voice emotion/tone descriptor." },
+        "gender": { "type": "string", "enum": ["MALE", "FEMALE", "NEUTRAL"], "description": "Voice timbre category." },
+        "cloneEnabled": { "type": "boolean", "description": "Whether this voice represents a cloned speaker." },
+        "pitch": { "type": "number", "description": "TTS pitch multiplier (0.5..2.0)." },
+        "speed": { "type": "number", "description": "TTS speech rate multiplier (0.5..2.0)." },
+        "sampleText": { "type": "string", "description": "Optional sample preview script." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "userId", "name", "language", "tone", "gender",
+        "cloneEnabled", "pitch", "speed", "createdAt", "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/VideoProject" },
+      "description": "Per-user AI video translation studio projects."
+    },
+    "/users/{userId}/voices/{voiceId}": {
+      "schema": { "$ref": "#/entities/VoiceProfile" },
+      "description": "Per-user custom voice library profiles."
+    }
+  }
+}

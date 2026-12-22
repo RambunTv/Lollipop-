@@ -1,0 +1,6 @@
+{
+  "name": "Cap Cus",
+  "description": "Cap Cus — AI video translator studio for script translation, subtitles, dubbing setup, and multilingual video projects.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
