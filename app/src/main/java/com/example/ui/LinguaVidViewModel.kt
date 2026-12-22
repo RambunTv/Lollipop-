@@ -11,7 +11,6 @@ import com.example.data.TranslationMode
 import com.example.data.VideoChapter
 import com.example.data.VideoProject
 import com.example.data.VoiceProfile
-import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -40,20 +39,16 @@ data class AiProgressState(
 class LinguaVidViewModel(
     private val repository: LinguaVidRepository,
     private val aiService: AiTranslationService,
-    private val currentUserId: String
+    private val currentUserId: String = "local"
 ) : ViewModel() {
 
     val projectsState: StateFlow<DataUiState<List<VideoProject>>> =
-        repository.observeProjects(currentUserId)
+        repository.observeProjects()
             .map<List<VideoProject>, DataUiState<List<VideoProject>>> { DataUiState.Success(it) }
             .catch { error ->
-                val firestoreError = generateSequence(error) { it.cause }
-                    .filterIsInstance<FirebaseFirestoreException>()
-                    .firstOrNull()
-                if (firestoreError == null && error is CancellationException) throw error
-                val root = firestoreError ?: error
-                Log.w(TAG, "Error observing projects", root)
-                emit(DataUiState.Error(root.message ?: "Gagal memuat proyek dari Cloud."))
+                if (error is CancellationException) throw error
+                Log.w(TAG, "Error observing local projects", error)
+                emit(DataUiState.Error(error.message ?: "Gagal memuat proyek lokal."))
             }
             .stateIn(
                 scope = viewModelScope,
@@ -62,16 +57,12 @@ class LinguaVidViewModel(
             )
 
     val voicesState: StateFlow<DataUiState<List<VoiceProfile>>> =
-        repository.observeVoices(currentUserId)
+        repository.observeVoices()
             .map<List<VoiceProfile>, DataUiState<List<VoiceProfile>>> { DataUiState.Success(it) }
             .catch { error ->
-                val firestoreError = generateSequence(error) { it.cause }
-                    .filterIsInstance<FirebaseFirestoreException>()
-                    .firstOrNull()
-                if (firestoreError == null && error is CancellationException) throw error
-                val root = firestoreError ?: error
-                Log.w(TAG, "Error observing voices", root)
-                emit(DataUiState.Error(root.message ?: "Gagal memuat pustaka suara."))
+                if (error is CancellationException) throw error
+                Log.w(TAG, "Error observing local voices", error)
+                emit(DataUiState.Error(error.message ?: "Gagal memuat pustaka suara."))
             }
             .stateIn(
                 scope = viewModelScope,

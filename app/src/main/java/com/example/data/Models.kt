@@ -1,10 +1,8 @@
 package com.example.data
 
-import androidx.annotation.Keep
-import com.google.firebase.Timestamp
-import com.google.firebase.firestore.DocumentId
-import com.google.firebase.firestore.IgnoreExtraProperties
-import com.google.firebase.firestore.ServerTimestamp
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+import java.util.UUID
 
 enum class TranslationMode(val wireName: String, val label: String, val subtitle: String) {
     STANDARD("STANDARD", "Standar", "Video umum, edukasi & tutorial"),
@@ -83,8 +81,6 @@ enum class SubtitleFormat(val extension: String, val label: String) {
     ASS("ass", "ASS")
 }
 
-@Keep
-@IgnoreExtraProperties
 data class SubtitleSegment(
     val startSec: Double = 0.0,
     val endSec: Double = 4.0,
@@ -92,16 +88,7 @@ data class SubtitleSegment(
     val originalText: String = "",
     val translatedText: String = "",
     val emotion: String = "Neutral"
-) {
-    fun toMap(): Map<String, Any> = mapOf(
-        "startSec" to startSec.coerceAtLeast(0.0),
-        "endSec" to endSec.coerceAtLeast(startSec + 0.5),
-        "speaker" to speaker.ifBlank { "Speaker 1" }.take(40),
-        "originalText" to originalText.take(600),
-        "translatedText" to translatedText.take(600),
-        "emotion" to emotion.ifBlank { "Neutral" }.take(30)
-    )
-}
+)
 
 enum class VideoFilterPreset(val wireName: String, val label: String) {
     ORIGINAL("ORIGINAL", "Asli"),
@@ -132,39 +119,22 @@ enum class TransitionPreset(val wireName: String, val label: String) {
     }
 }
 
-@Keep
-@IgnoreExtraProperties
 data class VideoClip(
     val startSec: Double = 0.0,
     val endSec: Double = 10.0,
     val label: String = "Klip 1",
     val speed: Double = 1.0
-) {
-    fun toMap(): Map<String, Any> = mapOf(
-        "startSec" to startSec.coerceAtLeast(0.0),
-        "endSec" to endSec.coerceAtLeast(startSec + 0.5),
-        "label" to label.ifBlank { "Klip" }.take(40),
-        "speed" to speed.coerceIn(0.25, 4.0)
-    )
-}
+)
 
-@Keep
-@IgnoreExtraProperties
 data class VideoChapter(
     val startSec: Long = 0L,
     val title: String = ""
-) {
-    fun toMap(): Map<String, Any> = mapOf(
-        "startSec" to startSec.coerceAtLeast(0L),
-        "title" to title.ifBlank { "Babak" }.take(80)
-    )
-}
+)
 
-@Keep
-@IgnoreExtraProperties
+@Entity(tableName = "video_projects")
 data class VideoProject(
-    @DocumentId val id: String = "",
-    val userId: String = "",
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
+    val userId: String = "local",
     val title: String = "",
     val sourceLang: String = "Auto-detect",
     val targetLang: String = "English (US)",
@@ -210,15 +180,14 @@ data class VideoProject(
     val saturation: Double = 1.0,
     val transitionPreset: String = TransitionPreset.NONE.wireName,
     val overlayText: String = "",
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val createdAtMs: Long = 0L,
+    val updatedAtMs: Long = 0L
 )
 
-@Keep
-@IgnoreExtraProperties
+@Entity(tableName = "voice_profiles")
 data class VoiceProfile(
-    @DocumentId val id: String = "",
-    val userId: String = "",
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
+    val userId: String = "local",
     val name: String = "",
     val language: String = "Bahasa Indonesia",
     val tone: String = "Natural & Hangat",
@@ -227,8 +196,8 @@ data class VoiceProfile(
     val pitch: Double = 1.0,
     val speed: Double = 1.0,
     val sampleText: String = "Halo, ini adalah pratinjau suara Cap Cus AI.",
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val createdAtMs: Long = 0L,
+    val updatedAtMs: Long = 0L
 )
 
 object LanguageCatalog {

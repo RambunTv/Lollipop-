@@ -34,7 +34,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -50,27 +49,19 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.AiTranslationService
+import com.example.data.CapCusDatabase
 import com.example.data.LinguaVidRepository
 import com.example.data.ThemePreferences
 import com.example.data.TranslationMode
 import com.example.firebase.configureAppCheck
 import com.example.ui.DataUiState
 import com.example.ui.LinguaVidViewModel
-import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.EditorScreen
 import com.example.ui.screens.ExportScreen
 import com.example.ui.screens.HomeStudioScreen
 import com.example.ui.screens.NewProjectSheet
 import com.example.ui.screens.VoicesAndAccountScreen
 import com.example.ui.theme.LinguaVidTheme
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FirebaseFirestore
-import kotlinx.coroutines.channels.awaitClose
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 
 enum class CapCusTab(
@@ -100,7 +91,7 @@ class MainActivity : ComponentActivity() {
             val scope = rememberCoroutineScope()
 
             LinguaVidTheme(darkTheme = darkMode) {
-                CapCusRoot(
+                CapCusStudioApp(
                     darkMode = darkMode,
                     onToggleTheme = {
                         scope.launch { themePrefs.setDarkMode(!darkMode) }
@@ -111,54 +102,21 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
-    val listener = FirebaseAuth.AuthStateListener { auth -> trySend(auth.currentUser) }
-    addAuthStateListener(listener)
-    awaitClose { removeAuthStateListener(listener) }
-}
-
 @Composable
-private fun CapCusRoot(
-    darkMode: Boolean,
-    onToggleTheme: () -> Unit,
-    auth: FirebaseAuth = Firebase.auth
-) {
-    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
-    val user = currentUser
-
-    if (user == null) {
-        AuthScreen(onAuthSuccess = {})
-    } else {
-        key(user.uid) {
-            CapCusAuthenticatedApp(
-                currentUser = user,
-                darkMode = darkMode,
-                onToggleTheme = onToggleTheme
-            )
-        }
-    }
-}
-
-@Composable
-private fun CapCusAuthenticatedApp(
-    currentUser: FirebaseUser,
+private fun CapCusStudioApp(
     darkMode: Boolean,
     onToggleTheme: () -> Unit
 ) {
-    val uid = currentUser.uid
     val viewModel: LinguaVidViewModel = viewModel(
-        key = uid,
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY]) {
                     "APPLICATION_KEY missing from CreationExtras"
                 }
-                val databaseId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId)
+                val database = CapCusDatabase.getInstance(app)
                 LinguaVidViewModel(
-                    repository = LinguaVidRepository(db),
-                    aiService = AiTranslationService(),
-                    currentUserId = uid
+                    repository = LinguaVidRepository(database),
+                    aiService = AiTranslationService()
                 )
             }
         }
@@ -313,7 +271,6 @@ private fun CapCusAuthenticatedApp(
                         )
 
                         CapCusTab.ACCOUNT -> VoicesAndAccountScreen(
-                            currentUser = currentUser,
                             voicesState = voicesState,
                             darkMode = darkMode,
                             onToggleTheme = onToggleTheme,

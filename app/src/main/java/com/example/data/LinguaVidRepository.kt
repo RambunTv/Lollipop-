@@ -1,274 +1,149 @@
 package com.example.data
 
-import com.example.firebase.OperationType
-import com.example.firebase.handleFirestoreError
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.DocumentSnapshot
-import com.google.firebase.firestore.FieldValue
-import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.FirebaseFirestoreException
-import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.emitAll
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.tasks.await
+import java.util.UUID
 
 class LinguaVidRepository(
-    private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val database: CapCusDatabase
 ) {
-    private fun requireUserId(): String {
-        val uid = auth.currentUser?.uid
-        check(!uid.isNullOrBlank()) { "Pengguna harus login dengan Google sebelum mengakses Cloud Studio." }
-        return uid
-    }
+    private val projectDao = database.projectDao()
+    private val voiceDao = database.voiceDao()
 
-    fun observeProjects(userId: String): Flow<List<VideoProject>> = flow {
-        val path = "users/$userId/projects"
-        emitAll(
-            db.collection("users").document(userId).collection("projects")
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(
-                        VideoProject::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedByDescending { it.updatedAt?.seconds ?: 0L }
-                }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val toLog = firestoreError ?: (error as? Exception)
-                    if (toLog != null && auth.currentUser?.uid == userId) {
-                        handleFirestoreError(toLog, OperationType.LIST, path)
-                    }
-                    throw error
-                }
+    fun observeProjects(): Flow<List<VideoProject>> = projectDao.getAllProjects()
+
+    fun observeVoices(): Flow<List<VoiceProfile>> = voiceDao.getAllVoices()
+
+    private fun VideoProject.sanitized(idOverride: String, createdAt: Long, updatedAt: Long): VideoProject =
+        copy(
+            id = idOverride,
+            userId = "local",
+            title = title.trim().ifBlank { "Proyek Baru" }.take(120),
+            sourceLang = sourceLang.ifBlank { "Auto-detect" }.take(40),
+            targetLang = targetLang.ifBlank { "English (US)" }.take(40),
+            mode = TranslationMode.fromWire(mode).wireName,
+            status = ProjectStatus.fromWire(status).wireName,
+            durationSec = durationSec.coerceIn(0L, 7200L),
+            originalVolume = originalVolume.coerceIn(0.0, 1.0),
+            dubbingVolume = dubbingVolume.coerceIn(0.0, 1.0),
+            bgMusicVolume = bgMusicVolume.coerceIn(0.0, 1.0),
+            bgMusicName = bgMusicName.take(60),
+            trimStartSec = trimStartSec.coerceIn(0L, 7200L),
+            trimEndSec = trimEndSec.coerceIn(0L, 7200L),
+            cropRatio = cropRatio.takeIf { it in LanguageCatalog.cropRatios }.orEmpty().ifBlank { "16:9" },
+            subtitlePosition = SubtitlePosition.fromWire(subtitlePosition).wireName,
+            subtitleColorHex = subtitleColorHex.ifBlank { "#FFFFFF" }.take(12),
+            subtitleFontSize = subtitleFontSize.coerceIn(12L, 40L),
+            subtitleBgOpacity = subtitleBgOpacity.coerceIn(0.0, 1.0),
+            exportQuality = ExportQuality.fromWire(exportQuality).wireName,
+            exportType = ExportType.fromWire(exportType).wireName,
+            sourceUri = sourceUri.take(1000),
+            sourceUrl = sourceUrl.take(1000),
+            thumbnailKey = thumbnailKey.ifBlank { "keynote" }.take(40),
+            sharedNote = sharedNote.take(500),
+            segments = segments.take(60).map { seg ->
+                seg.copy(
+                    startSec = seg.startSec.coerceAtLeast(0.0),
+                    endSec = seg.endSec.coerceAtLeast(seg.startSec + 0.5),
+                    speaker = seg.speaker.ifBlank { "Speaker 1" }.take(40),
+                    originalText = seg.originalText.take(600),
+                    translatedText = seg.translatedText.take(600),
+                    emotion = seg.emotion.ifBlank { "Neutral" }.take(30)
+                )
+            },
+            chapters = chapters.take(30).map { ch ->
+                ch.copy(
+                    startSec = ch.startSec.coerceAtLeast(0L),
+                    title = ch.title.ifBlank { "Babak" }.take(80)
+                )
+            },
+            clips = clips.take(30).map { clip ->
+                clip.copy(
+                    startSec = clip.startSec.coerceAtLeast(0.0),
+                    endSec = clip.endSec.coerceAtLeast(clip.startSec + 0.5),
+                    label = clip.label.ifBlank { "Klip" }.take(40),
+                    speed = clip.speed.coerceIn(0.25, 4.0)
+                )
+            },
+            playbackSpeed = playbackSpeed.coerceIn(0.25, 4.0),
+            rotationDeg = (rotationDeg % 360L + 360L) % 360L,
+            cropZoom = cropZoom.coerceIn(1.0, 2.5),
+            cropOffsetX = cropOffsetX.coerceIn(-1.0, 1.0),
+            cropOffsetY = cropOffsetY.coerceIn(-1.0, 1.0),
+            filterPreset = VideoFilterPreset.fromWire(filterPreset).wireName,
+            brightness = brightness.coerceIn(-0.5, 0.5),
+            contrast = contrast.coerceIn(0.5, 1.8),
+            saturation = saturation.coerceIn(0.0, 2.0),
+            transitionPreset = TransitionPreset.fromWire(transitionPreset).wireName,
+            overlayText = overlayText.take(120),
+            createdAtMs = createdAt,
+            updatedAtMs = updatedAt
         )
+
+    suspend fun createProject(project: VideoProject): Result<String> = try {
+        val now = System.currentTimeMillis()
+        val id = project.id.ifBlank { UUID.randomUUID().toString() }
+        projectDao.upsertProject(project.sanitized(idOverride = id, createdAt = now, updatedAt = now))
+        Result.success(id)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
     }
 
-    fun observeVoices(userId: String): Flow<List<VoiceProfile>> = flow {
-        val path = "users/$userId/voices"
-        emitAll(
-            db.collection("users").document(userId).collection("voices")
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(
-                        VoiceProfile::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedByDescending { it.updatedAt?.seconds ?: 0L }
-                }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val toLog = firestoreError ?: (error as? Exception)
-                    if (toLog != null && auth.currentUser?.uid == userId) {
-                        handleFirestoreError(toLog, OperationType.LIST, path)
-                    }
-                    throw error
-                }
+    suspend fun updateProject(project: VideoProject): Result<Unit> = try {
+        require(project.id.isNotBlank()) { "Project ID tidak boleh kosong." }
+        val now = System.currentTimeMillis()
+        val createdAt = if (project.createdAtMs > 0L) project.createdAtMs else now
+        projectDao.upsertProject(project.sanitized(idOverride = project.id, createdAt = createdAt, updatedAt = now))
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    suspend fun deleteProject(projectId: String): Result<Unit> = try {
+        require(projectId.isNotBlank()) { "Project ID tidak boleh kosong." }
+        projectDao.deleteProjectById(projectId)
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    suspend fun createVoice(voice: VoiceProfile): Result<String> = try {
+        val now = System.currentTimeMillis()
+        val id = voice.id.ifBlank { UUID.randomUUID().toString() }
+        val sanitized = voice.copy(
+            id = id,
+            userId = "local",
+            name = voice.name.trim().ifBlank { "Suara Kustom" }.take(60),
+            language = voice.language.ifBlank { "Bahasa Indonesia" }.take(40),
+            tone = voice.tone.ifBlank { "Natural" }.take(40),
+            gender = VoiceGender.fromWire(voice.gender).wireName,
+            pitch = voice.pitch.coerceIn(0.5, 2.0),
+            speed = voice.speed.coerceIn(0.5, 2.0),
+            sampleText = voice.sampleText.take(300),
+            createdAtMs = now,
+            updatedAtMs = now
         )
+        voiceDao.upsertVoice(sanitized)
+        Result.success(id)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
     }
 
-    suspend fun createProject(project: VideoProject): Result<String> {
-        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/projects"
-        return try {
-            val uid = requireUserId()
-            val docRef = db.collection("users").document(uid).collection("projects").document()
-            docPath = docRef.path
-            val payload = mapOf(
-                "userId" to uid,
-                "title" to project.title.trim().ifBlank { "Proyek Baru" }.take(120),
-                "sourceLang" to project.sourceLang.ifBlank { "Auto-detect" }.take(40),
-                "targetLang" to project.targetLang.ifBlank { "English (US)" }.take(40),
-                "mode" to TranslationMode.fromWire(project.mode).wireName,
-                "status" to ProjectStatus.fromWire(project.status).wireName,
-                "durationSec" to project.durationSec.coerceIn(0L, 7200L),
-                "dubbingEnabled" to project.dubbingEnabled,
-                "lipSyncEnabled" to project.lipSyncEnabled,
-                "voiceCloneEnabled" to project.voiceCloneEnabled,
-                "emotionPreserve" to project.emotionPreserve,
-                "noiseRemoval" to project.noiseRemoval,
-                "dualSubtitle" to project.dualSubtitle,
-                "burnInSubtitle" to project.burnInSubtitle,
-                "originalVolume" to project.originalVolume.coerceIn(0.0, 1.0),
-                "dubbingVolume" to project.dubbingVolume.coerceIn(0.0, 1.0),
-                "bgMusicVolume" to project.bgMusicVolume.coerceIn(0.0, 1.0),
-                "bgMusicName" to project.bgMusicName.take(60),
-                "trimStartSec" to project.trimStartSec.coerceIn(0L, 7200L),
-                "trimEndSec" to project.trimEndSec.coerceIn(0L, 7200L),
-                "cropRatio" to project.cropRatio.takeIf { it in LanguageCatalog.cropRatios }.orEmpty().ifBlank { "16:9" },
-                "subtitlePosition" to SubtitlePosition.fromWire(project.subtitlePosition).wireName,
-                "subtitleColorHex" to project.subtitleColorHex.ifBlank { "#FFFFFF" }.take(12),
-                "subtitleFontSize" to project.subtitleFontSize.coerceIn(12L, 40L),
-                "subtitleBgOpacity" to project.subtitleBgOpacity.coerceIn(0.0, 1.0),
-                "exportQuality" to ExportQuality.fromWire(project.exportQuality).wireName,
-                "exportType" to ExportType.fromWire(project.exportType).wireName,
-                "sourceUri" to project.sourceUri.take(1000),
-                "sourceUrl" to project.sourceUrl.take(1000),
-                "thumbnailKey" to project.thumbnailKey.ifBlank { "keynote" }.take(40),
-                "sharedNote" to project.sharedNote.take(500),
-                "segments" to project.segments.take(60).map { it.toMap() },
-                "chapters" to project.chapters.take(30).map { it.toMap() },
-                "clips" to project.clips.take(30).map { it.toMap() },
-                "playbackSpeed" to project.playbackSpeed.coerceIn(0.25, 4.0),
-                "rotationDeg" to (project.rotationDeg % 360L + 360L) % 360L,
-                "flipHorizontal" to project.flipHorizontal,
-                "cropZoom" to project.cropZoom.coerceIn(1.0, 2.5),
-                "cropOffsetX" to project.cropOffsetX.coerceIn(-1.0, 1.0),
-                "cropOffsetY" to project.cropOffsetY.coerceIn(-1.0, 1.0),
-                "filterPreset" to VideoFilterPreset.fromWire(project.filterPreset).wireName,
-                "brightness" to project.brightness.coerceIn(-0.5, 0.5),
-                "contrast" to project.contrast.coerceIn(0.5, 1.8),
-                "saturation" to project.saturation.coerceIn(0.0, 2.0),
-                "transitionPreset" to TransitionPreset.fromWire(project.transitionPreset).wireName,
-                "overlayText" to project.overlayText.take(120),
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            docRef.set(payload).await()
-            Result.success(docRef.id)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, docPath)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun updateProject(project: VideoProject): Result<Unit> {
-        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/projects/${project.id}"
-        return try {
-            val uid = requireUserId()
-            require(project.id.isNotBlank()) { "Project ID tidak boleh kosong." }
-            val docRef = db.collection("users").document(uid).collection("projects").document(project.id)
-            docPath = docRef.path
-            val payload = mapOf(
-                "title" to project.title.trim().ifBlank { "Proyek Baru" }.take(120),
-                "sourceLang" to project.sourceLang.ifBlank { "Auto-detect" }.take(40),
-                "targetLang" to project.targetLang.ifBlank { "English (US)" }.take(40),
-                "mode" to TranslationMode.fromWire(project.mode).wireName,
-                "status" to ProjectStatus.fromWire(project.status).wireName,
-                "durationSec" to project.durationSec.coerceIn(0L, 7200L),
-                "dubbingEnabled" to project.dubbingEnabled,
-                "lipSyncEnabled" to project.lipSyncEnabled,
-                "voiceCloneEnabled" to project.voiceCloneEnabled,
-                "emotionPreserve" to project.emotionPreserve,
-                "noiseRemoval" to project.noiseRemoval,
-                "dualSubtitle" to project.dualSubtitle,
-                "burnInSubtitle" to project.burnInSubtitle,
-                "originalVolume" to project.originalVolume.coerceIn(0.0, 1.0),
-                "dubbingVolume" to project.dubbingVolume.coerceIn(0.0, 1.0),
-                "bgMusicVolume" to project.bgMusicVolume.coerceIn(0.0, 1.0),
-                "bgMusicName" to project.bgMusicName.take(60),
-                "trimStartSec" to project.trimStartSec.coerceIn(0L, 7200L),
-                "trimEndSec" to project.trimEndSec.coerceIn(0L, 7200L),
-                "cropRatio" to project.cropRatio.takeIf { it in LanguageCatalog.cropRatios }.orEmpty().ifBlank { "16:9" },
-                "subtitlePosition" to SubtitlePosition.fromWire(project.subtitlePosition).wireName,
-                "subtitleColorHex" to project.subtitleColorHex.ifBlank { "#FFFFFF" }.take(12),
-                "subtitleFontSize" to project.subtitleFontSize.coerceIn(12L, 40L),
-                "subtitleBgOpacity" to project.subtitleBgOpacity.coerceIn(0.0, 1.0),
-                "exportQuality" to ExportQuality.fromWire(project.exportQuality).wireName,
-                "exportType" to ExportType.fromWire(project.exportType).wireName,
-                "sourceUri" to project.sourceUri.take(1000),
-                "sourceUrl" to project.sourceUrl.take(1000),
-                "thumbnailKey" to project.thumbnailKey.ifBlank { "keynote" }.take(40),
-                "sharedNote" to project.sharedNote.take(500),
-                "segments" to project.segments.take(60).map { it.toMap() },
-                "chapters" to project.chapters.take(30).map { it.toMap() },
-                "clips" to project.clips.take(30).map { it.toMap() },
-                "playbackSpeed" to project.playbackSpeed.coerceIn(0.25, 4.0),
-                "rotationDeg" to (project.rotationDeg % 360L + 360L) % 360L,
-                "flipHorizontal" to project.flipHorizontal,
-                "cropZoom" to project.cropZoom.coerceIn(1.0, 2.5),
-                "cropOffsetX" to project.cropOffsetX.coerceIn(-1.0, 1.0),
-                "cropOffsetY" to project.cropOffsetY.coerceIn(-1.0, 1.0),
-                "filterPreset" to VideoFilterPreset.fromWire(project.filterPreset).wireName,
-                "brightness" to project.brightness.coerceIn(-0.5, 0.5),
-                "contrast" to project.contrast.coerceIn(0.5, 1.8),
-                "saturation" to project.saturation.coerceIn(0.0, 2.0),
-                "transitionPreset" to TransitionPreset.fromWire(project.transitionPreset).wireName,
-                "overlayText" to project.overlayText.take(120),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            docRef.update(payload).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, docPath)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun deleteProject(projectId: String): Result<Unit> {
-        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/projects/$projectId"
-        return try {
-            val uid = requireUserId()
-            require(projectId.isNotBlank()) { "Project ID tidak boleh kosong." }
-            val docRef = db.collection("users").document(uid).collection("projects").document(projectId)
-            docPath = docRef.path
-            docRef.delete().await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, docPath)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun createVoice(voice: VoiceProfile): Result<String> {
-        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/voices"
-        return try {
-            val uid = requireUserId()
-            val docRef = db.collection("users").document(uid).collection("voices").document()
-            docPath = docRef.path
-            val payload = mapOf(
-                "userId" to uid,
-                "name" to voice.name.trim().ifBlank { "Suara Kustom" }.take(60),
-                "language" to voice.language.ifBlank { "Bahasa Indonesia" }.take(40),
-                "tone" to voice.tone.ifBlank { "Natural" }.take(40),
-                "gender" to VoiceGender.fromWire(voice.gender).wireName,
-                "cloneEnabled" to voice.cloneEnabled,
-                "pitch" to voice.pitch.coerceIn(0.5, 2.0),
-                "speed" to voice.speed.coerceIn(0.5, 2.0),
-                "sampleText" to voice.sampleText.take(300),
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            docRef.set(payload).await()
-            Result.success(docRef.id)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, docPath)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun deleteVoice(voiceId: String): Result<Unit> {
-        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/voices/$voiceId"
-        return try {
-            val uid = requireUserId()
-            require(voiceId.isNotBlank()) { "Voice ID tidak boleh kosong." }
-            val docRef = db.collection("users").document(uid).collection("voices").document(voiceId)
-            docPath = docRef.path
-            docRef.delete().await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, docPath)
-            Result.failure(e)
-        }
+    suspend fun deleteVoice(voiceId: String): Result<Unit> = try {
+        require(voiceId.isNotBlank()) { "Voice ID tidak boleh kosong." }
+        voiceDao.deleteVoiceById(voiceId)
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
     }
 }

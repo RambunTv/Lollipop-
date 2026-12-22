@@ -17,11 +17,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material.icons.outlined.DarkMode
@@ -48,7 +48,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,21 +55,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import com.example.data.LanguageCatalog
 import com.example.data.VoiceGender
 import com.example.data.VoiceProfile
-import com.example.firebase.signOutUser
 import com.example.ui.DataUiState
 import com.example.ui.components.LanguagePickerDialog
 import com.example.ui.theme.AmberPro
 import com.example.ui.theme.CyanTosca
 import com.example.util.TtsPreviewPlayer
-import com.google.firebase.auth.FirebaseUser
 
 @Composable
 fun VoicesAndAccountScreen(
-    currentUser: FirebaseUser?,
     voicesState: DataUiState<List<VoiceProfile>>,
     darkMode: Boolean,
     onToggleTheme: () -> Unit,
@@ -79,8 +74,6 @@ fun VoicesAndAccountScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
     val ttsPlayer = remember(context) { TtsPreviewPlayer(context) }
     DisposableEffect(ttsPlayer) {
         onDispose { ttsPlayer.release() }
@@ -101,7 +94,7 @@ fun VoicesAndAccountScreen(
             )
         }
 
-        // Google Account Card
+        // Local Studio Profile Card
         item {
             Card(
                 shape = RoundedCornerShape(18.dp),
@@ -119,33 +112,23 @@ fun VoicesAndAccountScreen(
                         modifier = Modifier.size(48.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = (currentUser?.displayName ?: currentUser?.email ?: "C").take(1).uppercase(),
-                                style = MaterialTheme.typography.titleLarge,
-                                color = MaterialTheme.colorScheme.primary
+                            Icon(
+                                imageVector = Icons.Filled.PhoneAndroid,
+                                contentDescription = "Mode Lokal",
+                                tint = MaterialTheme.colorScheme.primary
                             )
                         }
                     }
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = currentUser?.displayName ?: "Kreator Cap Cus",
+                            text = "Studio Pribadi (Lokal)",
                             style = MaterialTheme.typography.titleMedium
                         )
                         Text(
-                            text = currentUser?.email ?: "Akun Google terhubung",
+                            text = "Tersimpan langsung di perangkat • Tanpa login & Firestore",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    IconButton(
-                        onClick = { signOutUser(credentialManager, scope) },
-                        modifier = Modifier.testTag("sign_out_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Logout,
-                            contentDescription = "Keluar akun",
-                            tint = MaterialTheme.colorScheme.error
                         )
                     }
                 }
@@ -308,10 +291,10 @@ fun VoicesAndAccountScreen(
                 price = "Gratis",
                 accent = CyanTosca,
                 features = listOf(
-                    "Penyimpanan proyek cloud & pustaka suara (Firestore Free Tier)",
+                    "Penyimpanan proyek & pustaka suara lokal di perangkat (Room)",
                     "AI Translation, Script Improver & Auto Chapter",
                     "Export subtitle SRT, VTT, ASS tanpa batas",
-                    "Watermark Cap Cus pada preview & batas durasi standar"
+                    "Tanpa login & bebas dipakai pribadi"
                 )
             )
         }
